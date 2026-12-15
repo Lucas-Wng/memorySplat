@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "memorysplat-pipeline"
+version = "0.1.0"
+description = "Offline reconstruction pipeline turning a Capture Set into a Memory Scene."
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "pillow>=10.0",
+]
+
+[project.optional-dependencies]
+heif = ["pillow-heif>=0.16"]
+dev = ["pytest>=8.0"]
+cuda = [
+    "gsplat>=1.4.0",
+    "pycolmap>=3.10.0",
+    "torch>=2.2.0",
+]
+
+[project.scripts]
+memorysplat-pipeline = "memorysplat_pipeline.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["memorysplat_pipeline*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

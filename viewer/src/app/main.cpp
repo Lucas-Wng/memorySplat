@@ -8,6 +8,7 @@
 
 #include <GLFW/glfw3.h>
 #include <imgui.h>
+#include <imgui_impl_glfw.h>
 
 #include "core/camera.hpp"
 #include "core/memory_scene.hpp"
@@ -159,13 +160,15 @@ int main(int argc, char** argv) {
                 st->renderer->resize(static_cast<uint32_t>(w), static_cast<uint32_t>(h));
             }
         });
-        glfwSetScrollCallback(window, [](GLFWwindow* win, double, double yoff) {
+        glfwSetScrollCallback(window, [](GLFWwindow* win, double xoff, double yoff) {
+            ImGui_ImplGlfw_ScrollCallback(win, xoff, yoff);
             auto* st = static_cast<AppState*>(glfwGetWindowUserPointer(win));
             if (!st) return;
             if (!st->cursor_captured && ImGui::GetIO().WantCaptureMouse) return;
             st->camera.adjust_speed(static_cast<float>(yoff));
         });
-        glfwSetMouseButtonCallback(window, [](GLFWwindow* win, int button, int action, int) {
+        glfwSetMouseButtonCallback(window, [](GLFWwindow* win, int button, int action, int mods) {
+            ImGui_ImplGlfw_MouseButtonCallback(win, button, action, mods);
             auto* st = static_cast<AppState*>(glfwGetWindowUserPointer(win));
             if (!st || action != GLFW_PRESS) return;
             if (!st->cursor_captured && !ImGui::GetIO().WantCaptureMouse &&
@@ -174,6 +177,7 @@ int main(int argc, char** argv) {
             }
         });
         glfwSetCursorPosCallback(window, [](GLFWwindow* win, double xpos, double ypos) {
+            ImGui_ImplGlfw_CursorPosCallback(win, xpos, ypos);
             auto* st = static_cast<AppState*>(glfwGetWindowUserPointer(win));
             if (!st || !st->cursor_captured) return;
             if (st->first_mouse) {

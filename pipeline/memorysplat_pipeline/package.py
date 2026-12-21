@@ -247,7 +247,7 @@ def package_memory_scene(
     sparse_dir: Path,
     output_dir: Path,
     ingest_manifest_path: Path | None = None,
-    include_anchor_vantages: bool = False,
+    include_anchor_vantages: bool = True,
     create_zip: bool = False,
     colmap_work_dir: Path | None = None,
     gsplat_repo_dir: Path | None = None,

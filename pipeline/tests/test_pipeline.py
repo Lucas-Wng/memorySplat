@@ -144,6 +144,7 @@ def test_package_memory_scene_filters_anchors_and_creates_zip(tmp_path: Path) ->
         sparse_dir,
         out_dir,
         ingest_manifest_path=manifest_path,
+        include_anchor_vantages=False,
         create_zip=True,
     )
 

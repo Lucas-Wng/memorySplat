@@ -7,6 +7,7 @@
 
 #include "core/camera.hpp"
 #include "core/memory_scene.hpp"
+#include "core/picking.hpp"
 #include "core/ply_loader.hpp"
 
 using namespace memorysplat;
@@ -148,4 +149,64 @@ TEST_CASE("Camera free-roam and smooth fly-to vantage point", "[camera]") {
     CHECK(cam.position().y == Approx(2.0f).margin(1e-4f));
     CHECK(cam.position().z == Approx(-1.0f).margin(1e-4f));
     CHECK(cam.fov_y_deg() == Approx(72.0f).margin(1e-4f));
+}
+
+TEST_CASE("Ray picking selects closest visible splat along camera ray", "[picking]") {
+    MemoryScene scene;
+    Splat far_splat{};
+    far_splat.position_opacity = glm::vec4(0.0f, 0.0f, -5.0f, 0.9f);
+    far_splat.scale_pad = glm::vec4(0.2f, 0.2f, 0.2f, 0.0f);
+
+    Splat near_splat{};
+    near_splat.position_opacity = glm::vec4(0.0f, 0.0f, -2.0f, 0.9f);
+    near_splat.scale_pad = glm::vec4(0.15f, 0.15f, 0.15f, 0.0f);
+
+    Splat transparent_splat{};
+    transparent_splat.position_opacity = glm::vec4(0.0f, 0.0f, -1.0f, 0.01f);
+    transparent_splat.scale_pad = glm::vec4(0.5f, 0.5f, 0.5f, 0.0f);
+
+    scene.splats = {far_splat, near_splat, transparent_splat};
+
+    Camera cam;
+    cam.look_at(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f), 60.0f);
+
+    const auto hit = pick_splat_at_ndc(scene, cam, glm::vec2(0.0f, 0.0f), 16.0f / 9.0f);
+    REQUIRE(hit.has_value());
+    CHECK(*hit == 1u);
+
+    const auto miss = pick_splat_at_ndc(scene, cam, glm::vec2(0.95f, 0.95f), 16.0f / 9.0f);
+    CHECK_FALSE(miss.has_value());
+}
+
+TEST_CASE("load_splat_sources_binary parses MSRC v1 records", "[scene]") {
+    const auto tmp_path = std::filesystem::temp_directory_path() / "memorysplat_sources_test.bin";
+    {
+        std::ofstream out(tmp_path, std::ios::binary);
+        const char magic[4] = {'M', 'S', 'R', 'C'};
+        const uint32_t version = 1;
+        const uint32_t count = 2;
+        const uint32_t top_k = 3;
+        out.write(magic, 4);
+        out.write(reinterpret_cast<const char*>(&version), 4);
+        out.write(reinterpret_cast<const char*>(&count), 4);
+        out.write(reinterpret_cast<const char*>(&top_k), 4);
+
+        SplatSource s0{};
+        s0.image_ids = {3, 1, 2};
+        s0.weights = {150, 75, 30};
+        SplatSource s1{};
+        s1.image_ids = {0, kInvalidVantageId, kInvalidVantageId};
+        s1.weights = {255, 0, 0};
+        out.write(reinterpret_cast<const char*>(&s0), sizeof(s0));
+        out.write(reinterpret_cast<const char*>(&s1), sizeof(s1));
+    }
+
+    const auto loaded = load_splat_sources_binary(tmp_path);
+    std::filesystem::remove(tmp_path);
+
+    REQUIRE(loaded.size() == 2);
+    CHECK(loaded[0].image_ids == std::array<uint16_t, 3>{3, 1, 2});
+    CHECK(loaded[0].weights == std::array<uint8_t, 3>{150, 75, 30});
+    CHECK(loaded[1].image_ids[0] == 0);
+    CHECK(loaded[1].image_ids[1] == kInvalidVantageId);
 }

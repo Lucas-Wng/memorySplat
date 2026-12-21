@@ -58,7 +58,14 @@ FetchContent_Declare(
     GIT_SHALLOW TRUE
 )
 
-FetchContent_MakeAvailable(nlohmann_json imgui Catch2)
+FetchContent_Declare(
+    stb
+    GIT_REPOSITORY https://github.com/nothings/stb.git
+    GIT_TAG master
+    GIT_SHALLOW TRUE
+)
+
+FetchContent_MakeAvailable(nlohmann_json imgui Catch2 stb)
 
 add_library(imgui_vk STATIC
     ${imgui_SOURCE_DIR}/imgui.cpp
@@ -78,6 +85,7 @@ add_library(memorysplat_core STATIC
     src/core/ply_loader.cpp
     src/core/memory_scene.cpp
     src/core/camera.cpp
+    src/core/picking.cpp
 )
 target_include_directories(memorysplat_core PUBLIC src)
 target_link_libraries(memorysplat_core PUBLIC glm::glm nlohmann_json::nlohmann_json)
@@ -149,6 +157,7 @@ add_dependencies(memorysplat_viewer compile_shaders_spirv)
 target_include_directories(memorysplat_viewer PRIVATE
     src
     "${VMA_INCLUDE_DIR}"
+    "${stb_SOURCE_DIR}"
 )
 target_compile_definitions(memorysplat_viewer PRIVATE
     MEMORYSPLAT_SHADER_DIR="${SHADER_SPIRV_DIR}"

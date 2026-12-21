@@ -1,6 +1,9 @@
 #include "core/memory_scene.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <random>
 #include <stdexcept>
@@ -37,13 +40,19 @@ VantagePointsManifest load_vantage_points_json(const std::filesystem::path& path
     manifest.schema_version = j.value("schema_version", 1);
     manifest.coordinate_frame = j.value("coordinate_frame", "y_up_right_handed");
     manifest.source_ply = j.value("source_ply", "scene.ply");
+    manifest.splat_sources = j.value("splat_sources", "");
 
+    const auto base_dir = path.parent_path();
     if (j.contains("vantage_points") && j["vantage_points"].is_array()) {
         for (const auto& entry : j["vantage_points"]) {
             VantagePoint vp;
             vp.id = entry.value("id", static_cast<uint32_t>(manifest.vantage_points.size()));
             vp.filename = entry.value("filename", "");
             vp.captured_at = entry.value("captured_at", "");
+            const std::string thumb = entry.value("thumbnail", "");
+            if (!thumb.empty()) {
+                vp.thumbnail_path = base_dir / thumb;
+            }
             vp.fov_y_deg = entry.value("fov_y_deg", 60.0f);
 
             const auto& pos = entry.at("position");
@@ -63,6 +72,35 @@ VantagePointsManifest load_vantage_points_json(const std::filesystem::path& path
     }
 
     return manifest;
+}
+
+std::vector<SplatSource> load_splat_sources_binary(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+        throw std::runtime_error("Failed to open splat_sources.bin: " + path.string());
+    }
+
+    char magic[4]{};
+    uint32_t version = 0;
+    uint32_t num_splats = 0;
+    uint32_t top_k = 0;
+    file.read(magic, 4);
+    file.read(reinterpret_cast<char*>(&version), sizeof(version));
+    file.read(reinterpret_cast<char*>(&num_splats), sizeof(num_splats));
+    file.read(reinterpret_cast<char*>(&top_k), sizeof(top_k));
+    if (!file || std::memcmp(magic, "MSRC", 4) != 0 || version != 1 || top_k != 3) {
+        throw std::runtime_error("Invalid splat_sources.bin header: " + path.string());
+    }
+
+    std::vector<SplatSource> sources(num_splats);
+    if (num_splats > 0) {
+        file.read(reinterpret_cast<char*>(sources.data()),
+                  static_cast<std::streamsize>(sources.size() * sizeof(SplatSource)));
+        if (static_cast<size_t>(file.gcount()) != sources.size() * sizeof(SplatSource)) {
+            throw std::runtime_error("Truncated splat_sources.bin payload: " + path.string());
+        }
+    }
+    return sources;
 }
 
 MemoryScene load_memory_scene(const std::filesystem::path& path,
@@ -88,7 +126,18 @@ MemoryScene load_memory_scene(const std::filesystem::path& path,
 
         MemoryScene scene = load_splats_from_ply(ply_path, effective_options);
         scene.name = path.filename().string();
+        scene.source_dir = path;
         scene.vantage_points = std::move(manifest.vantage_points);
+
+        if (has_manifest && !manifest.splat_sources.empty()) {
+            const auto sources_path = path / manifest.splat_sources;
+            if (std::filesystem::exists(sources_path)) {
+                auto loaded_sources = load_splat_sources_binary(sources_path);
+                if (loaded_sources.size() == scene.splats.size()) {
+                    scene.splat_sources = std::move(loaded_sources);
+                }
+            }
+        }
         return scene;
     }
 
@@ -220,15 +269,34 @@ MemoryScene make_procedural_test_scene() {
 
     const glm::vec3 center(0.0f, 1.35f, 0.0f);
     scene.vantage_points = {
-        {0, "corner_sw.jpg", "2026-12-14T22:05:00-08:00",
+        {0, "corner_sw.jpg", "2026-12-14T22:05:00-08:00", {},
          glm::vec3(-2.1f, 1.55f, 2.1f), look_at_rotation(glm::vec3(-2.1f, 1.55f, 2.1f), center), 62.0f},
-        {1, "corner_se.jpg", "2026-12-14T23:12:00-08:00",
+        {1, "corner_se.jpg", "2026-12-14T23:12:00-08:00", {},
          glm::vec3(2.1f, 1.45f, 2.0f), look_at_rotation(glm::vec3(2.1f, 1.45f, 2.0f), center), 60.0f},
-        {2, "corner_ne.jpg", "2026-12-15T00:28:00-08:00",
+        {2, "corner_ne.jpg", "2026-12-15T00:28:00-08:00", {},
          glm::vec3(2.0f, 1.65f, -2.1f), look_at_rotation(glm::vec3(2.0f, 1.65f, -2.1f), center), 58.0f},
-        {3, "corner_nw.jpg", "2026-12-15T01:44:00-08:00",
+        {3, "corner_nw.jpg", "2026-12-15T01:44:00-08:00", {},
          glm::vec3(-2.0f, 1.25f, -2.0f), look_at_rotation(glm::vec3(-2.0f, 1.25f, -2.0f), center), 64.0f},
     };
+
+    scene.splat_sources.resize(scene.splats.size());
+    for (size_t i = 0; i < scene.splats.size(); ++i) {
+        const glm::vec3 p(scene.splats[i].position_opacity);
+        std::array<std::pair<float, uint16_t>, 4> scores{};
+        for (size_t v = 0; v < 4; ++v) {
+            const float dist = std::max(glm::length(p - scene.vantage_points[v].position), 0.1f);
+            scores[v] = {1.0f / (dist * dist), static_cast<uint16_t>(v)};
+        }
+        std::sort(scores.begin(), scores.end(),
+                  [](const auto& a, const auto& b) { return a.first > b.first; });
+        const float sum = scores[0].first + scores[1].first + scores[2].first;
+        SplatSource src{};
+        for (size_t k = 0; k < 3; ++k) {
+            src.image_ids[k] = scores[k].second;
+            src.weights[k] = static_cast<uint8_t>(std::round((scores[k].first / sum) * 255.0f));
+        }
+        scene.splat_sources[i] = src;
+    }
 
     scene.bounds = compute_scene_bounds(scene.splats);
     return scene;

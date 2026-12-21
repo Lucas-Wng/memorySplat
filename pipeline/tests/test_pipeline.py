@@ -9,12 +9,20 @@ import zipfile
 import numpy as np
 from PIL import Image
 
+from memorysplat_pipeline.attribute import (
+    AttributionCamera,
+    INVALID_IMAGE_ID,
+    compute_top_k_sources,
+    read_splat_sources_binary,
+    write_splat_sources_binary,
+)
 from memorysplat_pipeline.ingest import IngestConfig, ingest_capture_set
 from memorysplat_pipeline.package import (
     colmap_pose_to_viewer_y_up,
     package_memory_scene,
     read_cameras_binary,
     read_images_binary,
+    z_up_camtoworld_to_viewer_y_up,
 )
 
 
@@ -160,3 +168,78 @@ def test_colab_notebook_is_valid_nbformat() -> None:
     nb = json.loads(nb_path.read_text(encoding="utf-8"))
     assert nb["nbformat"] == 4
     assert len(nb["cells"]) >= 6
+
+
+def test_splat_attribution_top3_and_binary_roundtrip(tmp_path: Path) -> None:
+    positions = np.array(
+        [
+            [0.0, 0.0, 2.0],
+            [0.0, 0.0, -5.0],
+        ],
+        dtype=np.float32,
+    )
+    cameras = [
+        AttributionCamera(0, np.eye(4, dtype=np.float64), 800.0, 800.0, 400.0, 300.0, 800, 600),
+        AttributionCamera(
+            1,
+            np.array(
+                [
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 1.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ],
+                dtype=np.float64,
+            ),
+            800.0,
+            800.0,
+            400.0,
+            300.0,
+            800,
+            600,
+        ),
+        AttributionCamera(
+            2,
+            np.array(
+                [
+                    [1.0, 0.0, 0.0, 0.1],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, -1.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ],
+                dtype=np.float64,
+            ),
+            800.0,
+            800.0,
+            400.0,
+            300.0,
+            800,
+            600,
+        ),
+    ]
+
+    top_ids, weights = compute_top_k_sources(positions, cameras)
+    assert list(top_ids[0]) == [1, 0, 2]
+    assert weights[0, 0] > weights[0, 1] > weights[0, 2] > 0
+    assert list(top_ids[1]) == [INVALID_IMAGE_ID, INVALID_IMAGE_ID, INVALID_IMAGE_ID]
+    assert list(weights[1]) == [0, 0, 0]
+
+    bin_path = write_splat_sources_binary(tmp_path / "splat_sources.bin", top_ids, weights)
+    loaded_ids, loaded_weights = read_splat_sources_binary(bin_path)
+    assert np.array_equal(loaded_ids, top_ids)
+    assert np.array_equal(loaded_weights, weights)
+
+
+def test_z_up_camtoworld_to_viewer_y_up_identity_facing_plus_y() -> None:
+    c2w = np.array(
+        [
+            [1.0, 0.0, 0.0, 1.0],
+            [0.0, 0.0, 1.0, 2.0],
+            [0.0, -1.0, 0.0, 3.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+        dtype=np.float64,
+    )
+    pos, quat_xyzw = z_up_camtoworld_to_viewer_y_up(c2w)
+    assert np.allclose(pos, [1.0, 3.0, -2.0], atol=1e-6)
+    assert np.allclose(quat_xyzw, [0.0, 0.0, 0.0, 1.0], atol=1e-6)

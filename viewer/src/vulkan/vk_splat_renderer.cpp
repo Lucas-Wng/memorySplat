@@ -13,6 +13,9 @@
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_vulkan.h>
 
+#define STB_IMAGE_IMPLEMENTATION
+#include <stb_image.h>
+
 namespace memorysplat {
 namespace {
 
@@ -111,6 +114,7 @@ VkSplatRenderer::VkSplatRenderer(GLFWwindow* window,
 
 VkSplatRenderer::~VkSplatRenderer() {
     ctx_.wait_idle();
+    destroy_thumbnails();
     shutdown_imgui();
     destroy_scene_buffers();
 
@@ -144,12 +148,12 @@ VkSplatRenderer::~VkSplatRenderer() {
 
 void VkSplatRenderer::init_imgui(GLFWwindow* window) {
     const std::array<VkDescriptorPoolSize, 1> pool_sizes = {{
-        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 64},
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 512},
     }};
     VkDescriptorPoolCreateInfo pool_ci{};
     pool_ci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     pool_ci.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-    pool_ci.maxSets = 64;
+    pool_ci.maxSets = 512;
     pool_ci.poolSizeCount = static_cast<uint32_t>(pool_sizes.size());
     pool_ci.pPoolSizes = pool_sizes.data();
     vk_check(vkCreateDescriptorPool(ctx_.device(), &pool_ci, nullptr, &imgui_pool_), "create imgui pool");
@@ -181,6 +185,123 @@ void VkSplatRenderer::init_imgui(GLFWwindow* window) {
 
     ImGui_ImplVulkan_Init(&init_info);
     ImGui_ImplVulkan_CreateFontsTexture();
+
+    VkSamplerCreateInfo sampler_ci{};
+    sampler_ci.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    sampler_ci.magFilter = VK_FILTER_LINEAR;
+    sampler_ci.minFilter = VK_FILTER_LINEAR;
+    sampler_ci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    sampler_ci.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler_ci.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler_ci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    vk_check(vkCreateSampler(ctx_.device(), &sampler_ci, nullptr, &thumbnail_sampler_),
+             "create thumbnail sampler");
+}
+
+void VkSplatRenderer::destroy_thumbnails() {
+    VkDevice dev = ctx_.device();
+    for (auto& [key, res] : thumbnails_) {
+        if (res.descriptor_set != VK_NULL_HANDLE) {
+            ImGui_ImplVulkan_RemoveTexture(res.descriptor_set);
+        }
+        if (res.view != VK_NULL_HANDLE) {
+            vkDestroyImageView(dev, res.view, nullptr);
+        }
+        if (res.image != VK_NULL_HANDLE) {
+            vmaDestroyImage(ctx_.allocator(), res.image, res.allocation);
+        }
+    }
+    thumbnails_.clear();
+    if (thumbnail_sampler_ != VK_NULL_HANDLE) {
+        vkDestroySampler(dev, thumbnail_sampler_, nullptr);
+        thumbnail_sampler_ = VK_NULL_HANDLE;
+    }
+}
+
+ThumbnailView VkSplatRenderer::get_or_load_thumbnail(const std::filesystem::path& path) {
+    if (path.empty() || !std::filesystem::exists(path)) {
+        return {};
+    }
+    const std::string key = path.string();
+    if (const auto it = thumbnails_.find(key); it != thumbnails_.end()) {
+        return {reinterpret_cast<void*>(it->second.descriptor_set), it->second.width, it->second.height};
+    }
+
+    int w = 0;
+    int h = 0;
+    int channels = 0;
+    stbi_uc* pixels = stbi_load(key.c_str(), &w, &h, &channels, STBI_rgb_alpha);
+    if (!pixels || w <= 0 || h <= 0) {
+        if (pixels) stbi_image_free(pixels);
+        return {};
+    }
+
+    const VkDeviceSize byte_size = static_cast<VkDeviceSize>(w) * static_cast<VkDeviceSize>(h) * 4u;
+    AllocatedBuffer staging = ctx_.create_buffer(
+        byte_size,
+        VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        VMA_MEMORY_USAGE_AUTO,
+        VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT);
+    std::memcpy(staging.info.pMappedData, pixels, static_cast<size_t>(byte_size));
+    stbi_image_free(pixels);
+
+    ThumbnailResource res{};
+    res.width = static_cast<uint32_t>(w);
+    res.height = static_cast<uint32_t>(h);
+
+    VkImageCreateInfo img_ci{};
+    img_ci.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    img_ci.imageType = VK_IMAGE_TYPE_2D;
+    img_ci.format = VK_FORMAT_R8G8B8A8_UNORM;
+    img_ci.extent = {res.width, res.height, 1};
+    img_ci.mipLevels = 1;
+    img_ci.arrayLayers = 1;
+    img_ci.samples = VK_SAMPLE_COUNT_1_BIT;
+    img_ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+    img_ci.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    img_ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+    VmaAllocationCreateInfo alloc_ci{};
+    alloc_ci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    vk_check(vmaCreateImage(ctx_.allocator(), &img_ci, &alloc_ci, &res.image, &res.allocation, nullptr),
+             "vmaCreateImage thumbnail");
+
+    ctx_.immediate_submit([&](VkCommandBuffer cmd) {
+        cmd_transition_image(
+            cmd, res.image,
+            VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+
+        VkBufferImageCopy region{};
+        region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        region.imageSubresource.layerCount = 1;
+        region.imageExtent = {res.width, res.height, 1};
+        vkCmdCopyBufferToImage(cmd, staging.buffer, res.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+
+        cmd_transition_image(
+            cmd, res.image,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+    });
+    ctx_.destroy_buffer(staging);
+
+    VkImageViewCreateInfo view_ci{};
+    view_ci.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    view_ci.image = res.image;
+    view_ci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    view_ci.format = VK_FORMAT_R8G8B8A8_UNORM;
+    view_ci.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    view_ci.subresourceRange.levelCount = 1;
+    view_ci.subresourceRange.layerCount = 1;
+    vk_check(vkCreateImageView(ctx_.device(), &view_ci, nullptr, &res.view), "vkCreateImageView thumbnail");
+
+    res.descriptor_set = ImGui_ImplVulkan_AddTexture(
+        thumbnail_sampler_, res.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+    thumbnails_.emplace(key, res);
+    return {reinterpret_cast<void*>(res.descriptor_set), res.width, res.height};
 }
 
 void VkSplatRenderer::shutdown_imgui() {

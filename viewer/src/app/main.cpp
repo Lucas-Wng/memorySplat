@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <GLFW/glfw3.h>
@@ -10,6 +11,7 @@
 
 #include "core/camera.hpp"
 #include "core/memory_scene.hpp"
+#include "core/picking.hpp"
 #include "core/ply_loader.hpp"
 #include "rhi/renderer.hpp"
 #include "vulkan/vk_splat_renderer.hpp"
@@ -18,13 +20,15 @@ namespace {
 
 struct AppState {
     memorysplat::Camera camera;
-    memorysplat::ISplatRenderer* renderer = nullptr;
+    memorysplat::VkSplatRenderer* renderer = nullptr;
     bool cursor_captured = false;
     bool first_mouse = true;
     double last_mouse_x = 0.0;
     double last_mouse_y = 0.0;
     bool show_hud = true;
     int active_vp_index = -1;
+    std::optional<uint32_t> inspected_splat;
+    bool show_inspector = false;
 };
 
 void set_cursor_captured(GLFWwindow* window, AppState& state, bool captured) {
@@ -194,6 +198,8 @@ int main(int argc, char** argv) {
         bool esc_was_down = false;
         bool prev_vp_down = false;
         bool next_vp_down = false;
+        bool inspect_was_down = false;
+        bool num_was_down[3] = {false, false, false};
         auto last_time = std::chrono::steady_clock::now();
         memorysplat::FrameStats latest_stats{};
         int rendered_frames = 0;
@@ -249,11 +255,116 @@ int main(int argc, char** argv) {
                     prev_vp_down = prev_down;
                     next_vp_down = next_down;
                 }
+
+                const bool inspect_down = glfwGetKey(window, GLFW_KEY_F) == GLFW_PRESS;
+                if (inspect_down && !inspect_was_down) {
+                    int win_w = 1;
+                    int win_h = 1;
+                    glfwGetWindowSize(window, &win_w, &win_h);
+                    const float aspect = static_cast<float>(std::max(win_w, 1)) /
+                                         static_cast<float>(std::max(win_h, 1));
+                    glm::vec2 ndc(0.0f, 0.0f);
+                    if (!state.cursor_captured) {
+                        double cx = 0.0;
+                        double cy = 0.0;
+                        glfwGetCursorPos(window, &cx, &cy);
+                        ndc.x = static_cast<float>(2.0 * cx / std::max(win_w, 1) - 1.0);
+                        ndc.y = static_cast<float>(1.0 - 2.0 * cy / std::max(win_h, 1));
+                    }
+                    state.inspected_splat = memorysplat::pick_splat_at_ndc(
+                        scene,
+                        state.camera,
+                        ndc,
+                        aspect,
+                        settings.splat_scale,
+                        settings.opacity_multiplier);
+                    state.show_inspector = state.inspected_splat.has_value();
+                }
+                inspect_was_down = inspect_down;
+
+                if (state.show_inspector && state.inspected_splat.has_value() &&
+                    *state.inspected_splat < scene.splat_sources.size()) {
+                    const auto& src = scene.splat_sources[*state.inspected_splat];
+                    const int num_keys[3] = {GLFW_KEY_1, GLFW_KEY_2, GLFW_KEY_3};
+                    for (int k = 0; k < 3; ++k) {
+                        const bool down = glfwGetKey(window, num_keys[k]) == GLFW_PRESS;
+                        if (down && !num_was_down[k]) {
+                            const uint16_t vp_id = src.image_ids[static_cast<size_t>(k)];
+                            if (vp_id != memorysplat::kInvalidVantageId && vp_id < scene.vantage_points.size()) {
+                                state.active_vp_index = static_cast<int>(vp_id);
+                                state.camera.fly_to(scene.vantage_points[vp_id]);
+                            }
+                        }
+                        num_was_down[k] = down;
+                    }
+                }
             }
 
             state.camera.update(dt);
 
             latest_stats = renderer->render_frame(state.camera, settings, [&]() {
+                if (state.cursor_captured) {
+                    const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+                    ImDrawList* draw = ImGui::GetForegroundDrawList();
+                    const ImU32 color = IM_COL32(255, 255, 255, 180);
+                    draw->AddLine(ImVec2(center.x - 7.0f, center.y), ImVec2(center.x + 7.0f, center.y), color, 1.5f);
+                    draw->AddLine(ImVec2(center.x, center.y - 7.0f), ImVec2(center.x, center.y + 7.0f), color, 1.5f);
+                }
+
+                if (state.show_inspector && state.inspected_splat.has_value()) {
+                    const uint32_t splat_idx = *state.inspected_splat;
+                    ImGui::SetNextWindowBgAlpha(0.85f);
+                    ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x - 16.0f, 16.0f),
+                                            ImGuiCond_FirstUseEver, ImVec2(1.0f, 0.0f));
+                    if (ImGui::Begin("Source Photos (Top 3)", &state.show_inspector, ImGuiWindowFlags_AlwaysAutoResize)) {
+                        ImGui::Text("Splat #%u", splat_idx);
+                        ImGui::TextDisabled("Press F to inspect | 1/2/3 to fly to photo");
+                        ImGui::Separator();
+
+                        if (splat_idx < scene.splat_sources.size()) {
+                            const auto& src = scene.splat_sources[splat_idx];
+                            bool any_shown = false;
+                            for (size_t k = 0; k < 3; ++k) {
+                                const uint16_t vp_id = src.image_ids[k];
+                                if (vp_id == memorysplat::kInvalidVantageId || vp_id >= scene.vantage_points.size()) {
+                                    continue;
+                                }
+                                any_shown = true;
+                                const auto& vp = scene.vantage_points[vp_id];
+                                const float pct = (static_cast<float>(src.weights[k]) / 255.0f) * 100.0f;
+
+                                ImGui::PushID(static_cast<int>(k));
+                                ImGui::Text("[%zu] %s (%.0f%%)", k + 1, vp.filename.c_str(), pct);
+                                if (!vp.captured_at.empty()) {
+                                    ImGui::TextDisabled("%s", vp.captured_at.c_str());
+                                }
+                                if (!vp.thumbnail_path.empty()) {
+                                    const auto thumb = state.renderer->get_or_load_thumbnail(vp.thumbnail_path);
+                                    if (thumb.texture_id && thumb.width > 0 && thumb.height > 0) {
+                                        const float max_w = 240.0f;
+                                        const float scale = std::min(1.0f, max_w / static_cast<float>(thumb.width));
+                                        ImGui::Image(
+                                            reinterpret_cast<ImTextureID>(thumb.texture_id),
+                                            ImVec2(thumb.width * scale, thumb.height * scale));
+                                    }
+                                }
+                                if (ImGui::Button("Fly Here")) {
+                                    state.active_vp_index = static_cast<int>(vp_id);
+                                    state.camera.fly_to(vp);
+                                }
+                                ImGui::Separator();
+                                ImGui::PopID();
+                            }
+                            if (!any_shown) {
+                                ImGui::TextDisabled("No source photos recorded for this splat.");
+                            }
+                        } else {
+                            ImGui::TextDisabled("No splat_sources.bin loaded for this scene.");
+                        }
+                    }
+                    ImGui::End();
+                }
+
                 if (!state.show_hud) return;
                 ImGui::SetNextWindowBgAlpha(0.75f);
                 ImGui::Begin("MemorySplat HUD", &state.show_hud, ImGuiWindowFlags_AlwaysAutoResize);

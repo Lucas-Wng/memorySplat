@@ -3,6 +3,8 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <vulkan/vulkan.h>
@@ -13,6 +15,12 @@
 struct GLFWwindow;
 
 namespace memorysplat {
+
+struct ThumbnailView {
+    void* texture_id = nullptr;
+    uint32_t width = 0;
+    uint32_t height = 0;
+};
 
 class VkSplatRenderer final : public ISplatRenderer {
 public:
@@ -26,6 +34,7 @@ public:
     FrameStats render_frame(const Camera& camera,
                             const RenderSettings& settings,
                             const std::function<void()>& draw_ui) override;
+    ThumbnailView get_or_load_thumbnail(const std::filesystem::path& path);
 
 private:
     static constexpr uint32_t kMaxFramesInFlight = 2;
@@ -41,8 +50,18 @@ private:
         AllocatedBuffer counter_readback;
     };
 
+    struct ThumbnailResource {
+        VkImage image = VK_NULL_HANDLE;
+        VmaAllocation allocation = VK_NULL_HANDLE;
+        VkImageView view = VK_NULL_HANDLE;
+        VkDescriptorSet descriptor_set = VK_NULL_HANDLE;
+        uint32_t width = 0;
+        uint32_t height = 0;
+    };
+
     void init_imgui(GLFWwindow* window);
     void shutdown_imgui();
+    void destroy_thumbnails();
     void create_sync_objects();
     void recreate_present_semaphores();
     void create_descriptor_layouts_and_pool();
@@ -96,6 +115,8 @@ private:
     bool framebuffer_resized_ = false;
     uint32_t pending_width_ = 0;
     uint32_t pending_height_ = 0;
+    VkSampler thumbnail_sampler_ = VK_NULL_HANDLE;
+    std::unordered_map<std::string, ThumbnailResource> thumbnails_;
 };
 
 }

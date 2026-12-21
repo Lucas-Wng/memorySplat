@@ -26,7 +26,7 @@ Open a reconstructed **Memory Scene** bundle or any standard 3DGS `.ply`:
 ./viewer/build/memorysplat_viewer /path/to/scene.ply --flip-y-down
 ```
 
-**Controls:** Move mouse to look freely, `WASD` move, `Q`/`E` down/up, scroll wheel to adjust speed, `Shift` to boost, `[` / `]` to fly between **Vantage Points**, `Tab` or `H` to toggle the HUD, `Esc` to release cursor (press `Esc` again to quit; click viewport to re-capture).
+**Controls:** Move mouse to look freely, `WASD` move, `Q`/`E` down/up, scroll wheel to adjust speed, `Shift` to boost, `F` to inspect the hovered splat's top-3 source photos (`1`/`2`/`3` to fly to them), `[` / `]` to fly between **Vantage Points**, `Tab` or `H` to toggle the HUD, `Esc` to release cursor (press `Esc` again to quit; click viewport to re-capture).
 
 ## Quickstart: Offline Reconstruction (Google Colab)
 

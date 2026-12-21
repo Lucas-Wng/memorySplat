@@ -3,9 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 import math
+import os
 from pathlib import Path
 import shutil
 import struct
+import subprocess
 import sys
 import zipfile
 
@@ -184,32 +186,42 @@ def _load_gsplat_normalized_cameras(
     data_factor: int = 1,
 ) -> dict[str, tuple[np.ndarray, float, float, float, float, int, int]]:
     examples_dir = str(gsplat_repo_dir / "examples")
-    if examples_dir not in sys.path:
-        sys.path.insert(0, examples_dir)
-    from datasets.colmap import Parser
-
-    parser = Parser(
-        data_dir=str(colmap_work_dir),
-        factor=data_factor,
-        normalize=True,
-        test_every=8,
+    script = (
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "from datasets.colmap import Parser\n"
+        "p = Parser(data_dir=sys.argv[1], factor=int(sys.argv[2]), normalize=True, test_every=8)\n"
+        "out = {}\n"
+        "for i, name in enumerate(p.image_names):\n"
+        "    cid = p.camera_ids[i]\n"
+        "    k = p.Ks_dict[cid]\n"
+        "    w, h = p.imsize_dict[cid]\n"
+        "    out[Path(name).name] = [p.camtoworlds[i].tolist(), float(k[0,0]), float(k[1,1]), float(k[0,2]), float(k[1,2]), int(w), int(h)]\n"
+        "print(json.dumps(out))\n"
     )
-    result: dict[str, tuple[np.ndarray, float, float, float, float, int, int]] = {}
-    for idx, image_name in enumerate(parser.image_names):
-        cam_id = parser.camera_ids[idx]
-        k = parser.Ks_dict[cam_id]
-        width, height = parser.imsize_dict[cam_id]
-        c2w = np.asarray(parser.camtoworlds[idx], dtype=np.float64)
-        result[Path(image_name).name] = (
-            c2w,
-            float(k[0, 0]),
-            float(k[1, 1]),
-            float(k[0, 2]),
-            float(k[1, 2]),
-            int(width),
-            int(height),
+    env = os.environ.copy()
+    existing_py = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{examples_dir}:{existing_py}" if existing_py else examples_dir
+    proc = subprocess.run(
+        [sys.executable, "-c", script, str(colmap_work_dir), str(data_factor)],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    raw = json.loads(proc.stdout.strip().splitlines()[-1])
+    return {
+        name: (
+            np.asarray(vals[0], dtype=np.float64),
+            float(vals[1]),
+            float(vals[2]),
+            float(vals[3]),
+            float(vals[4]),
+            int(vals[5]),
+            int(vals[6]),
         )
-    return result
+        for name, vals in raw.items()
+    }
 
 
 def _write_thumbnail(src_path: Path, dst_path: Path, max_edge: int) -> bool:

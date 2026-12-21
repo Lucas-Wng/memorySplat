@@ -26,6 +26,41 @@ glm::quat look_at_rotation(const glm::vec3& eye, const glm::vec3& target) {
     return glm::normalize(glm::quat_cast(glm::inverse(view)));
 }
 
+std::filesystem::path write_procedural_thumbnail(const std::string& name,
+                                                 const glm::vec3& c_top,
+                                                 const glm::vec3& c_bot,
+                                                 const glm::vec3& c_accent) {
+    const auto dir = std::filesystem::temp_directory_path() / "memorysplat_procedural_thumbs";
+    std::filesystem::create_directories(dir);
+    const auto path = dir / (name + ".ppm");
+    if (std::filesystem::exists(path)) {
+        return path;
+    }
+
+    constexpr int kW = 240;
+    constexpr int kH = 150;
+    std::ofstream out(path, std::ios::binary);
+    out << "P6\n" << kW << " " << kH << "\n255\n";
+    std::vector<uint8_t> pixels(static_cast<size_t>(kW * kH * 3));
+    for (int y = 0; y < kH; ++y) {
+        const float v = static_cast<float>(y) / static_cast<float>(kH - 1);
+        for (int x = 0; x < kW; ++x) {
+            const float u = static_cast<float>(x) / static_cast<float>(kW - 1);
+            const float dx = u - 0.5f;
+            const float dy = v - 0.5f;
+            const float glow = std::exp(-(dx * dx + dy * dy) * 14.0f);
+            const glm::vec3 base = glm::mix(c_top, c_bot, v);
+            const glm::vec3 col = glm::clamp(base + c_accent * glow, glm::vec3(0.0f), glm::vec3(1.0f));
+            const size_t idx = static_cast<size_t>((y * kW + x) * 3);
+            pixels[idx + 0] = static_cast<uint8_t>(col.r * 255.0f);
+            pixels[idx + 1] = static_cast<uint8_t>(col.g * 255.0f);
+            pixels[idx + 2] = static_cast<uint8_t>(col.b * 255.0f);
+        }
+    }
+    out.write(reinterpret_cast<const char*>(pixels.data()), static_cast<std::streamsize>(pixels.size()));
+    return path;
+}
+
 }
 
 VantagePointsManifest load_vantage_points_json(const std::filesystem::path& path) {
@@ -269,13 +304,17 @@ MemoryScene make_procedural_test_scene() {
 
     const glm::vec3 center(0.0f, 1.35f, 0.0f);
     scene.vantage_points = {
-        {0, "corner_sw.jpg", "2026-12-14T22:05:00-08:00", {},
+        {0, "corner_sw.jpg", "2026-12-14T22:05:00-08:00",
+         write_procedural_thumbnail("corner_sw", {0.20f, 0.16f, 0.28f}, {0.42f, 0.22f, 0.20f}, {0.95f, 0.65f, 0.35f}),
          glm::vec3(-2.1f, 1.55f, 2.1f), look_at_rotation(glm::vec3(-2.1f, 1.55f, 2.1f), center), 62.0f},
-        {1, "corner_se.jpg", "2026-12-14T23:12:00-08:00", {},
+        {1, "corner_se.jpg", "2026-12-14T23:12:00-08:00",
+         write_procedural_thumbnail("corner_se", {0.14f, 0.22f, 0.34f}, {0.18f, 0.38f, 0.36f}, {0.95f, 0.45f, 0.55f}),
          glm::vec3(2.1f, 1.45f, 2.0f), look_at_rotation(glm::vec3(2.1f, 1.45f, 2.0f), center), 60.0f},
-        {2, "corner_ne.jpg", "2026-12-15T00:28:00-08:00", {},
+        {2, "corner_ne.jpg", "2026-12-15T00:28:00-08:00",
+         write_procedural_thumbnail("corner_ne", {0.18f, 0.26f, 0.42f}, {0.28f, 0.20f, 0.34f}, {0.45f, 0.78f, 0.98f}),
          glm::vec3(2.0f, 1.65f, -2.1f), look_at_rotation(glm::vec3(2.0f, 1.65f, -2.1f), center), 58.0f},
-        {3, "corner_nw.jpg", "2026-12-15T01:44:00-08:00", {},
+        {3, "corner_nw.jpg", "2026-12-15T01:44:00-08:00",
+         write_procedural_thumbnail("corner_nw", {0.34f, 0.18f, 0.24f}, {0.22f, 0.18f, 0.32f}, {0.98f, 0.78f, 0.42f}),
          glm::vec3(-2.0f, 1.25f, -2.0f), look_at_rotation(glm::vec3(-2.0f, 1.25f, -2.0f), center), 64.0f},
     };
 

@@ -146,6 +146,30 @@ void apply_opencv_to_y_up(Splat& splat) {
     }
 }
 
+void apply_z_up_to_y_up(Splat& splat) {
+    const float y = splat.position_opacity.y;
+    const float z = splat.position_opacity.z;
+    splat.position_opacity.y = z;
+    splat.position_opacity.z = -y;
+
+    const glm::quat q_orig(
+        splat.rotation_xyzw.w,
+        splat.rotation_xyzw.x,
+        splat.rotation_xyzw.y,
+        splat.rotation_xyzw.z);
+    constexpr float kInvSqrt2 = 0.7071067811865476f;
+    const glm::quat q_rot(kInvSqrt2, -kInvSqrt2, 0.0f, 0.0f);
+    const glm::quat q_new = glm::normalize(q_rot * q_orig);
+    splat.rotation_xyzw = glm::vec4(q_new.x, q_new.y, q_new.z, q_new.w);
+
+    const glm::vec4 sh1 = splat.sh[1];
+    const glm::vec4 sh2 = splat.sh[2];
+    splat.sh[1] = -sh2;
+    splat.sh[2] = sh1;
+    splat.sh[1].w = 0.0f;
+    splat.sh[2].w = 0.0f;
+}
+
 uint32_t sh_degree_from_rest_count(size_t rest_count) {
     if (rest_count >= 45) return 3;
     if (rest_count >= 24) return 2;
@@ -364,7 +388,9 @@ MemoryScene load_splats_from_ply(const std::filesystem::path& path,
                 0.0f);
         }
 
-        if (options.flip_opencv_to_y_up) {
+        if (options.convert_z_up_to_y_up) {
+            apply_z_up_to_y_up(s);
+        } else if (options.flip_opencv_to_y_up) {
             apply_opencv_to_y_up(s);
         }
     };

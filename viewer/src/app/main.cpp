@@ -47,6 +47,7 @@ struct CliOptions {
     std::filesystem::path export_ply_path;
     bool procedural = false;
     bool flip_y_down = false;
+    bool z_up = false;
     int benchmark_frames = 0;
 };
 
@@ -58,6 +59,8 @@ CliOptions parse_cli(int argc, char** argv) {
             opts.procedural = true;
         } else if (arg == "--flip-y-down") {
             opts.flip_y_down = true;
+        } else if (arg == "--z-up") {
+            opts.z_up = true;
         } else if (arg == "--benchmark-frames" && i + 1 < argc) {
             opts.benchmark_frames = std::stoi(argv[++i]);
         } else if (arg == "--export-ply" && i + 1 < argc) {
@@ -97,6 +100,7 @@ int main(int argc, char** argv) {
         } else {
             memorysplat::PlyLoadOptions ply_opts;
             ply_opts.flip_opencv_to_y_up = opts.flip_y_down;
+            ply_opts.convert_z_up_to_y_up = opts.z_up;
             scene = memorysplat::load_memory_scene(opts.scene_path, ply_opts);
         }
 

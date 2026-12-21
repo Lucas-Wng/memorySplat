@@ -10,6 +10,7 @@ namespace memorysplat {
 
 struct PlyLoadOptions {
     bool flip_opencv_to_y_up = false;
+    bool convert_z_up_to_y_up = false;
 };
 
 MemoryScene load_splats_from_ply(const std::filesystem::path& path,

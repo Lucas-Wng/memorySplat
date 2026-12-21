@@ -44,7 +44,19 @@ def run_gsplat_training(
         str(config.iterations),
         "--disable_viewer",
     ]
-    subprocess.run(cmd, check=True)
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        print(line, end="", flush=True)
+    retcode = proc.wait()
+    if retcode != 0:
+        raise subprocess.CalledProcessError(retcode, cmd)
 
     ply_candidates = sorted(result_dir.rglob("*.ply"), key=lambda p: p.stat().st_mtime, reverse=True)
     if not ply_candidates:

@@ -78,8 +78,12 @@ MemoryScene load_memory_scene(const std::filesystem::path& path,
 
         const auto ply_path = path / manifest.source_ply;
         PlyLoadOptions effective_options = options;
-        if (has_manifest && manifest.coordinate_frame == "opencv_y_down") {
-            effective_options.flip_opencv_to_y_up = true;
+        if (has_manifest && !effective_options.convert_z_up_to_y_up) {
+            if (manifest.coordinate_frame == "z_up") {
+                effective_options.convert_z_up_to_y_up = true;
+            } else if (manifest.coordinate_frame == "opencv_y_down") {
+                effective_options.flip_opencv_to_y_up = true;
+            }
         }
 
         MemoryScene scene = load_splats_from_ply(ply_path, effective_options);

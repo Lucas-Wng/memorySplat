@@ -22,6 +22,7 @@ Open a reconstructed **Memory Scene** bundle or any standard 3DGS `.ply`:
 
 ```bash
 ./viewer/build/memorysplat_viewer /path/to/my_night_room
+./viewer/build/memorysplat_viewer /path/to/scene.ply --z-up
 ./viewer/build/memorysplat_viewer /path/to/scene.ply --flip-y-down
 ```
 
